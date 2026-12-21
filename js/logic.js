@@ -28,12 +28,14 @@ export const STICKERS = [
 ];
 
 // Level N is reached at (N - 1) * STARS_PER_LEVEL stars. Sticker N unlocks with level N.
+// Level numbers, thresholds and STATE schema are stable — saved progress (localStorage
+// `pocitajko.state.v1`) from older versions keeps working without migration.
 export const LEVELS = [
-  { level: 1, name: 'Prvé kroky', gen: 'count5' },
-  { level: 2, name: 'Počítadlo', gen: 'count10' },
-  { level: 3, name: 'Sčítanie do 5', gen: 'add5' },
+  { level: 1, name: 'Prvé kroky', gen: 'count10' },
+  { level: 2, name: 'Počítadlo', gen: 'count20' },
+  { level: 3, name: 'Sčítanie do 6', gen: 'add6' },
   { level: 4, name: 'Sčítanie do 10', gen: 'add10' },
-  { level: 5, name: 'Odčítanie do 5', gen: 'sub5' },
+  { level: 5, name: 'Odčítanie do 6', gen: 'sub6' },
   { level: 6, name: 'Odčítanie do 10', gen: 'sub10' },
   { level: 7, name: 'Zmätok čísel', gen: 'mix10' },
   { level: 8, name: 'Chýbajúce číslo', gen: 'missing10' },
@@ -76,16 +78,18 @@ function pick(rng, arr) {
   return arr[Math.floor(rng() * arr.length)];
 }
 
-function randInt(rng, min, max) {
-  return Math.floor(rng() * (max - min + 1)) + min;
-}
-
 function shuffle(rng, arr) {
   const out = arr.slice();
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [out[i], out[j]] = [out[j], out[i]];
   }
+  return out;
+}
+
+function range(min, max) {
+  const out = [];
+  for (let i = min; i <= max; i++) out.push(i);
   return out;
 }
 
@@ -102,156 +106,262 @@ export function makeChoices(rng, answer, { min = 0, max = 10, count = 4 } = {}) 
   return shuffle(rng, [answer, ...picked]);
 }
 
+// Picks a varied sequence of object emojis (no immediate repeats, shuffled bag).
+function makeEmojiPicker(rng) {
+  let bag = [];
+  let last = null;
+  return () => {
+    if (!bag.length) bag = shuffle(rng, OBJECTS);
+    let idx = bag.length - 1;
+    if (bag.length > 1 && bag[idx] === last) idx = 0;
+    const [choice] = bag.splice(idx, 1);
+    last = choice;
+    return choice;
+  };
+}
+
 // ---------------------------------------------------------------------------
-// Question generators
+// Question specs — a finite, enumerable description of every allowed question.
+// Whole rounds are drawn WITHOUT REPLACEMENT from these pools, so no two
+// questions in a round practise the same content.
 // ---------------------------------------------------------------------------
 
-function countQ(rng, maxCount) {
-  const count = randInt(rng, 1, maxCount);
-  return {
-    type: 'count',
-    prompt: 'Koľko ich je?',
-    speak: 'Spočítaj, koľko ich je.',
-    equation: null,
-    visual: { kind: 'count', emoji: pick(rng, OBJECTS), count },
-    answer: count,
-    choices: makeChoices(rng, count, { min: 1, max: maxCount, count: 4 }),
-  };
+function countSpecs(min, max, maxChoice) {
+  return range(min, max).map((n) => ({ t: 'count', n, maxChoice }));
 }
 
-function addQ(rng, maxSum, maxChoice) {
-  const a = randInt(rng, 1, maxSum - 1);
-  const b = randInt(rng, 1, maxSum - a);
-  const answer = a + b;
-  return {
-    type: 'add',
-    prompt: 'Koľko je to spolu?',
-    speak: `Koľko je ${a} plus ${b}?`,
-    equation: { a, op: '+', b, result: answer, missing: 'result' },
-    visual: { kind: 'groups', emoji: pick(rng, OBJECTS), a, b },
-    answer,
-    choices: makeChoices(rng, answer, { min: 0, max: maxChoice, count: 4 }),
-  };
+function addSpecs(maxSum, maxChoice) {
+  const out = [];
+  for (let a = 1; a < maxSum; a++) {
+    for (let b = 1; b <= maxSum - a; b++) out.push({ t: 'add', a, b, maxChoice, ten: false });
+  }
+  return out;
 }
 
-function subQ(rng, maxTotal) {
-  const a = randInt(rng, 2, maxTotal);
-  const b = randInt(rng, 1, a - 1);
-  const answer = a - b;
-  return {
-    type: 'sub',
-    prompt: 'Koľko zostane?',
-    speak: `Koľko je ${a} mínus ${b}?`,
-    equation: { a, op: '−', b, result: answer, missing: 'result' },
-    visual: { kind: 'sub', emoji: pick(rng, OBJECTS), total: a, gone: b },
-    answer,
-    choices: makeChoices(rng, answer, { min: 0, max: maxTotal, count: 4 }),
-  };
+function add20Specs() {
+  const out = [];
+  for (let a = 10; a <= 19; a++) {
+    for (let b = 1; b <= 20 - a; b++) out.push({ t: 'add', a, b, maxChoice: 20, ten: true });
+  }
+  return out;
 }
 
-function add20Q(rng) {
-  const a = randInt(rng, 10, 19);
-  const b = randInt(rng, 1, 20 - a);
-  const answer = a + b;
-  return {
-    type: 'add',
-    prompt: 'Koľko je to spolu?',
-    speak: `Koľko je ${a} plus ${b}?`,
-    equation: { a, op: '+', b, result: answer, missing: 'result' },
-    visual: { kind: 'tenadd', emoji: pick(rng, OBJECTS), r: a - 10, b },
-    answer,
-    choices: makeChoices(rng, answer, { min: 0, max: 20, count: 4 }),
-  };
+function subSpecs(maxTotal) {
+  const out = [];
+  for (let a = 2; a <= maxTotal; a++) {
+    for (let b = 1; b < a; b++) out.push({ t: 'sub', a, b, maxChoice: maxTotal, ten: false });
+  }
+  return out;
 }
 
-function sub20Q(rng) {
-  const a = randInt(rng, 11, 20);
-  const b = randInt(rng, 1, a - 10); // result stays in 10..19 (no borrowing)
-  const answer = a - b;
-  return {
-    type: 'sub',
-    prompt: 'Koľko zostane?',
-    speak: `Koľko je ${a} mínus ${b}?`,
-    equation: { a, op: '−', b, result: answer, missing: 'result' },
-    visual: { kind: 'tensub', emoji: pick(rng, OBJECTS), r: a - 10, gone: b },
-    answer,
-    choices: makeChoices(rng, answer, { min: 0, max: 20, count: 4 }),
-  };
+function sub20Specs() {
+  const out = [];
+  for (let a = 11; a <= 20; a++) {
+    for (let b = 1; b <= a - 10; b++) out.push({ t: 'sub', a, b, maxChoice: 20, ten: true });
+  }
+  return out;
 }
 
-function missingQ(rng, maxTotal, { visual = true } = {}) {
-  const result = randInt(rng, 3, maxTotal);
-  const a = randInt(rng, 1, result - 1);
-  const hidden = result - a;
-  return {
-    type: 'missing',
-    prompt: 'Ktoré číslo chýba?',
-    speak: 'Doplň chýbajúce číslo.',
-    equation: { a, op: '+', b: '?', result, missing: 'b' },
-    visual: visual ? { kind: 'missing', emoji: pick(rng, OBJECTS), total: result, known: a } : null,
-    answer: hidden,
-    choices: makeChoices(rng, hidden, { min: 1, max: maxTotal, count: 4 }),
-  };
+function missingSpecs(maxTotal, visual) {
+  const out = [];
+  for (let result = 3; result <= maxTotal; result++) {
+    for (let a = 1; a < result; a++) out.push({ t: 'missing', a, result, maxChoice: maxTotal, visual });
+  }
+  return out;
 }
 
-function compareQ(rng) {
-  let a = randInt(rng, 1, 10);
-  let b = randInt(rng, 1, 10);
-  while (b === a) b = randInt(rng, 1, 10);
-  const bigger = rng() < 0.5;
-  const answer = bigger ? Math.max(a, b) : Math.min(a, b);
-  const prompt = bigger ? 'Ktoré číslo je väčšie?' : 'Ktoré číslo je menšie?';
-  return {
-    type: 'compare',
-    prompt,
-    speak: prompt,
-    equation: null,
-    visual: { kind: 'compare', a, b },
-    answer,
-    choices: shuffle(rng, [a, b]),
-  };
+function doublesSpecs() {
+  return range(1, 5).map((a) => ({ t: 'doubles', a }));
 }
 
-function doublesQ(rng) {
-  const a = randInt(rng, 1, 5);
-  const answer = a + a;
-  return {
-    type: 'doubles',
-    prompt: 'Koľko je to spolu?',
-    speak: `Koľko je ${a} plus ${a}?`,
-    equation: { a, op: '+', b: a, result: answer, missing: 'result' },
-    visual: { kind: 'groups', emoji: pick(rng, OBJECTS), a, b: a },
-    answer,
-    choices: makeChoices(rng, answer, { min: 0, max: 10, count: 4 }),
-  };
+function compareSpecs() {
+  const out = [];
+  for (let lo = 1; lo <= 10; lo++) {
+    for (let hi = lo + 1; hi <= 10; hi++) out.push({ t: 'compare', lo, hi });
+  }
+  return out;
 }
 
-const G = {
-  count5: (rng) => countQ(rng, 5),
-  count10: (rng) => countQ(rng, 10),
-  add5: (rng) => addQ(rng, 5, 6),
-  add10: (rng) => addQ(rng, 10, 10),
-  sub5: (rng) => subQ(rng, 5),
-  sub10: (rng) => subQ(rng, 10),
-  mix10: (rng) => (rng() < 0.5 ? addQ(rng, 10, 10) : subQ(rng, 10)),
-  missing10: (rng) => missingQ(rng, 10),
-  doublesCompare: (rng) => (rng() < 0.5 ? doublesQ(rng) : compareQ(rng)),
-  addsub20: (rng) => (rng() < 0.5 ? add20Q(rng) : sub20Q(rng)),
-  missing20: (rng) => missingQ(rng, 20, { visual: false }),
-  master: (rng) =>
-    pick(rng, [
-      add20Q,
-      sub20Q,
-      (r) => missingQ(r, 20, { visual: false }),
-      compareQ,
-      doublesQ,
-      (r) => addQ(r, 10, 10),
-      (r) => subQ(r, 10),
-      (r) => missingQ(r, 10),
-    ])(rng),
-};
+const COUNT10 = countSpecs(1, 10, 10); // level 1: counting to 10
+const COUNT20 = countSpecs(5, 20, 20); // level 2: counting up to 20
+const ADD6 = addSpecs(6, 6); // level 3: 15 equations
+const ADD10 = addSpecs(10, 10); // level 4: 45 equations
+const SUB6 = subSpecs(6); // level 5: 15 equations
+const SUB10 = subSpecs(10); // level 6: 45 equations
+const ADD20 = add20Specs(); // 55
+const SUB20 = sub20Specs(); // 55
+const MISSING10 = missingSpecs(10, true); // 44
+const MISSING20 = missingSpecs(20, false); // 189
+const DOUBLES = doublesSpecs(); // 5
+const COMPARE = compareSpecs(); // 45 pairs
 
-const GENERATORS = Object.fromEntries(LEVELS.map((L) => [L.level, (rng) => G[L.gen](rng)]));
+const REVIEW_POOL = [...ADD10, ...SUB10, ...DOUBLES, ...COMPARE];
+
+function primaryPool(lvl) {
+  switch (lvl) {
+    case 1: return COUNT10;
+    case 2: return COUNT20;
+    case 3: return ADD6;
+    case 4: return ADD10;
+    case 5: return SUB6;
+    case 6: return SUB10;
+    case 7: return [...ADD10, ...SUB10];
+    case 8: return MISSING10;
+    case 9: return [...DOUBLES, ...COMPARE];
+    case 10: return [...ADD20, ...SUB20];
+    case 11: return MISSING20;
+    default: return [...ADD20, ...SUB20, ...MISSING20, ...COMPARE, ...DOUBLES, ...ADD10, ...SUB10, ...MISSING10];
+  }
+}
+
+// Higher levels mix in earlier skills (≈15 % of questions) so they stick.
+function reviewPool(lvl) {
+  return lvl === 8 || lvl === 10 || lvl === 11 ? REVIEW_POOL : null;
+}
+
+// Canonical content key of a spec / built question — two questions with the same
+// key practise the same content and must not appear together in one round.
+function specKey(s) {
+  switch (s.t) {
+    case 'count': return `count:${s.n}`;
+    case 'add': return `add:${s.a}:${s.b}:${s.ten ? '20' : '10'}`;
+    case 'sub': return `sub:${s.a}:${s.b}:${s.ten ? '20' : '10'}`;
+    case 'missing': return `missing:${s.a}:${s.result}`;
+    case 'compare': return `cmp:${s.lo}:${s.hi}`;
+    case 'doubles': return `dbl:${s.a}`;
+    default: return `unknown:${JSON.stringify(s)}`;
+  }
+}
+
+export function questionKey(q) {
+  if (!q) return '';
+  switch (q.type) {
+    case 'count': return `count:${q.visual ? q.visual.count : q.answer}`;
+    case 'add': return `add:${q.equation.a}:${q.equation.b}:${q.visual && q.visual.kind === 'tenadd' ? '20' : '10'}`;
+    case 'sub': return `sub:${q.equation.a}:${q.equation.b}:${q.visual && q.visual.kind === 'tensub' ? '20' : '10'}`;
+    case 'missing': return `missing:${q.equation.a}:${q.equation.result}`;
+    case 'compare': {
+      const a = q.visual ? q.visual.a : q.equation.a;
+      const b = q.visual ? q.visual.b : q.equation.b;
+      return `cmp:${Math.min(a, b)}:${Math.max(a, b)}`;
+    }
+    case 'doubles': return `dbl:${q.equation.a}`;
+    default: return JSON.stringify([q.type, q.equation, q.visual, q.answer]);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Builders: spec -> question object
+// ---------------------------------------------------------------------------
+
+function buildQuestion(spec, rng, emoji) {
+  switch (spec.t) {
+    case 'count': {
+      const em = emoji();
+      return {
+        type: 'count',
+        prompt: 'Koľko ich je?',
+        speak: 'Spočítaj, koľko ich je.',
+        equation: null,
+        visual: { kind: 'count', emoji: em, count: spec.n },
+        answer: spec.n,
+        choices: makeChoices(rng, spec.n, { min: 1, max: spec.maxChoice, count: 4 }),
+      };
+    }
+    case 'add': {
+      const { a, b } = spec;
+      const answer = a + b;
+      const em = emoji();
+      return {
+        type: 'add',
+        prompt: 'Koľko je to spolu?',
+        speak: `Koľko je ${a} plus ${b}?`,
+        equation: { a, op: '+', b, result: answer, missing: 'result' },
+        visual: spec.ten ? { kind: 'tenadd', emoji: em, r: a - 10, b } : { kind: 'groups', emoji: em, a, b },
+        answer,
+        choices: makeChoices(rng, answer, { min: 0, max: spec.maxChoice, count: 4 }),
+      };
+    }
+    case 'sub': {
+      const { a, b } = spec;
+      const answer = a - b;
+      const em = emoji();
+      return {
+        type: 'sub',
+        prompt: 'Koľko zostane?',
+        speak: `Koľko je ${a} mínus ${b}?`,
+        equation: { a, op: '−', b, result: answer, missing: 'result' },
+        visual: spec.ten ? { kind: 'tensub', emoji: em, r: a - 10, gone: b } : { kind: 'sub', emoji: em, total: a, gone: b },
+        answer,
+        choices: makeChoices(rng, answer, { min: 0, max: spec.maxChoice, count: 4 }),
+      };
+    }
+    case 'missing': {
+      const { a, result } = spec;
+      const hidden = result - a;
+      const em = emoji();
+      return {
+        type: 'missing',
+        prompt: 'Ktoré číslo chýba?',
+        speak: 'Doplň chýbajúce číslo.',
+        equation: { a, op: '+', b: '?', result, missing: 'b' },
+        visual: spec.visual ? { kind: 'missing', emoji: em, total: result, known: a } : null,
+        answer: hidden,
+        choices: makeChoices(rng, hidden, { min: 1, max: spec.maxChoice, count: 4 }),
+      };
+    }
+    case 'compare': {
+      const { lo, hi } = spec;
+      const bigger = rng() < 0.5;
+      const prompt = bigger ? 'Ktoré číslo je väčšie?' : 'Ktoré číslo je menšie?';
+      const flip = rng() < 0.5;
+      return {
+        type: 'compare',
+        prompt,
+        speak: prompt,
+        equation: null,
+        visual: { kind: 'compare', a: flip ? hi : lo, b: flip ? lo : hi },
+        answer: bigger ? hi : lo,
+        choices: shuffle(rng, [lo, hi]),
+      };
+    }
+    case 'doubles': {
+      const a = spec.a;
+      const answer = a + a;
+      const em = emoji();
+      return {
+        type: 'doubles',
+        prompt: 'Koľko je to spolu?',
+        speak: `Koľko je ${a} plus ${a}?`,
+        equation: { a, op: '+', b: a, result: answer, missing: 'result' },
+        visual: { kind: 'groups', emoji: em, a, b: a },
+        answer,
+        choices: makeChoices(rng, answer, { min: 0, max: 10, count: 4 }),
+      };
+    }
+    default:
+      throw new Error(`Unknown question spec: ${JSON.stringify(spec)}`);
+  }
+}
+
+// Draws up to `n` specs with distinct content keys.
+function sampleSpecs(rng, pool, n) {
+  const out = [];
+  if (n <= 0) return out;
+  const seen = new Set();
+  for (const s of shuffle(rng, pool)) {
+    const k = specKey(s);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Public question API
+// ---------------------------------------------------------------------------
 
 export function clampLevel(level) {
   const n = Math.floor(Number(level));
@@ -259,65 +369,77 @@ export function clampLevel(level) {
   return Math.min(MAX_LEVEL, Math.max(1, n));
 }
 
+// One random question for the level (used for stand-alone draws / tests).
 export function makeQuestion(level, rng = Math.random) {
   const lvl = clampLevel(level);
-  // Higher levels mix in earlier skills so they stick.
-  if (lvl >= 8 && lvl < MAX_LEVEL && rng() < 0.15) {
-    return pick(rng, [G.add10, G.sub10, G.doublesCompare])(rng);
-  }
-  return GENERATORS[lvl](rng);
+  const review = reviewPool(lvl);
+  const pool = review && rng() < 0.15 ? review : primaryPool(lvl);
+  return buildQuestion(pick(rng, pool), rng, makeEmojiPicker(rng));
 }
 
+// A full round: every one of the `length` questions practises different content.
 export function makeRound(level, rng = Math.random, length = ROUND_LENGTH) {
   const lvl = clampLevel(level);
-  const out = [];
-  let prevKey = '';
-  for (let i = 0; i < length; i++) {
-    let q = null;
-    let key = '';
-    for (let attempt = 0; attempt < 6; attempt++) {
-      q = makeQuestion(lvl, rng);
-      key = JSON.stringify([q.type, q.equation, q.visual, q.answer, q.choices]);
-      if (key !== prevKey) break;
+  const primary = primaryPool(lvl);
+  const review = reviewPool(lvl);
+  let reviewCount = 0;
+  if (review) {
+    for (let i = 0; i < length; i++) {
+      if (rng() < 0.15) reviewCount++;
     }
-    out.push(q);
-    prevKey = key;
+    reviewCount = Math.min(reviewCount, Math.max(0, length - 1), review.length);
+  }
+  const chosen = [
+    ...sampleSpecs(rng, primary, length - reviewCount),
+    ...(review ? sampleSpecs(rng, review, reviewCount) : []),
+  ];
+  const emoji = makeEmojiPicker(rng);
+  const out = chosen.map((spec) => buildQuestion(spec, rng, emoji));
+  // Shuffle so mixed pools (and review questions) are spread through the round.
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
 }
 
-// Generates a fresh question practising the same skill as `q` (used to re-ask missed items).
-export function makeQuestionLike(q, level, rng = Math.random) {
-  const lvl = clampLevel(level);
+function likePool(q, lvl) {
   switch (q && q.type) {
-    case 'count':
-      return countQ(rng, lvl <= 1 ? 5 : 10);
-    case 'add':
-      return q.visual && q.visual.kind === 'tenadd'
-        ? add20Q(rng)
-        : addQ(rng, lvl <= 3 ? 5 : 10, lvl <= 3 ? 6 : 10);
-    case 'sub':
-      return q.visual && q.visual.kind === 'tensub' ? sub20Q(rng) : subQ(rng, lvl <= 5 ? 5 : 10);
-    case 'missing':
-      return missingQ(rng, q.visual ? 10 : 20, { visual: !!q.visual });
-    case 'compare':
-      return compareQ(rng);
-    case 'doubles':
-      return doublesQ(rng);
-    default:
-      return makeQuestion(lvl, rng);
+    case 'count': return lvl <= 1 ? COUNT10 : COUNT20;
+    case 'add': return q.visual && q.visual.kind === 'tenadd' ? ADD20 : lvl <= 3 ? ADD6 : ADD10;
+    case 'sub': return q.visual && q.visual.kind === 'tensub' ? SUB20 : lvl <= 5 ? SUB6 : SUB10;
+    case 'missing': return q.visual ? MISSING10 : MISSING20;
+    case 'compare': return COMPARE;
+    case 'doubles': return DOUBLES;
+    default: return primaryPool(clampLevel(lvl));
   }
 }
 
+// Generates a fresh question practising the same skill as `q` (used to re-ask missed
+// items). Pass `excludeKeys` to avoid content already present in the round.
+export function makeQuestionLike(q, level, rng = Math.random, excludeKeys = null) {
+  const lvl = clampLevel(level);
+  const pool = likePool(q, lvl);
+  const exclude = new Set(excludeKeys || []);
+  const options = pool.filter((s) => !exclude.has(specKey(s)));
+  const chosen = options.length ? options : pool;
+  return buildQuestion(pick(rng, chosen), rng, makeEmojiPicker(rng));
+}
+
 // Schedules a similar question a few slots after a missed one. Returns a new array
-// (or the same array when there is no room). Retry questions never spawn retries.
+// (or the same array when there is no room). The retry replaces a planned slot and
+// is guaranteed not to duplicate any other question kept in the round.
 export function scheduleRetry(questions, currentIndex, level, missed, rng = Math.random) {
   if (!Array.isArray(questions) || !missed || missed.isRetry) return questions;
   let start = Math.min(questions.length - 1, currentIndex + 3);
   if (start <= currentIndex) start = currentIndex + 1;
   for (let i = start; i < questions.length; i++) {
     if (questions[i] && !questions[i].isRetry) {
-      const retry = makeQuestionLike(missed, level, rng);
+      const exclude = [questionKey(missed)];
+      questions.forEach((qq, idx) => {
+        if (idx !== i && qq) exclude.push(questionKey(qq));
+      });
+      const retry = makeQuestionLike(missed, level, rng, exclude);
       retry.isRetry = true;
       const next = questions.slice();
       next[i] = retry;

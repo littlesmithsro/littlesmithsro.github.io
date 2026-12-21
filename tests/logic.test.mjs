@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BUDDIES, STICKERS, LEVELS, MAX_LEVEL, ROUND_LENGTH, STARS_PER_LEVEL,
-  makeRng, makeChoices, makeQuestion, makeRound, makeQuestionLike, scheduleRetry,
+  BUDDIES, STICKERS, LEVELS, MAX_LEVEL, ROUND_LENGTH, STARS_PER_LEVEL, STORAGE_KEY,
+  makeRng, makeChoices, makeQuestion, makeRound, makeQuestionLike, scheduleRetry, questionKey,
   levelFromStars, levelInfo, unlockedStickerCount, stickerForLevel,
   defaultState, sanitizeState, applyResult, dateString, dayWord, registerPlayDay,
   TYPES, NUMBER_WORDS, emptyByType,
@@ -118,10 +118,15 @@ function checkQuestion(q, level) {
       assert.equal(q.equation, null);
       assert.equal(q.visual.kind, 'count');
       assert.equal(q.visual.count, q.answer);
-      assert.ok(q.visual.count >= 1);
-      const limit = level === 1 ? 5 : 10;
-      assert.ok(q.visual.count <= limit, `count ${q.visual.count} above limit ${limit}`);
-      assert.ok(q.choices.every((c) => c >= 1 && c <= limit));
+      if (level === 1) {
+        assert.ok(q.visual.count >= 1 && q.visual.count <= 10, `level 1 count ${q.visual.count}`);
+        assert.ok(q.choices.every((c) => c >= 1 && c <= 10), 'level 1 choices within 1..10');
+      } else if (level === 2) {
+        assert.ok(q.visual.count >= 5 && q.visual.count <= 20, `level 2 count ${q.visual.count}`);
+        assert.ok(q.choices.every((c) => c >= 1 && c <= 20), 'level 2 choices within 1..20');
+      } else {
+        assert.fail(`count question at level ${level}`);
+      }
       break;
     }
     case 'add': {
@@ -233,8 +238,9 @@ test('levels target the intended skill', () => {
       const q = makeQuestion(level, makeRng(seed * 104729 + level));
       seen.add(q.type);
       assert.ok(typeSets[level].includes(q.type), `level ${level} produced ${q.type}`);
-      if (level === 3 && q.type === 'add') assert.ok(q.answer <= 5);
+      if (level === 3 && q.type === 'add') assert.ok(q.answer >= 2 && q.answer <= 6, `level 3 sum ${q.answer}`);
       if (level === 4 && q.type === 'add') assert.ok(q.answer <= 10);
+      if (level === 5 && q.type === 'sub') assert.ok(q.visual.kind === 'sub' && q.visual.total <= 6);
       if (level === 6 && q.type === 'sub') assert.ok(q.visual.kind === 'sub');
       if (level === 10 && q.type === 'add') {
         // 15% of questions are review from earlier levels; the rest are to-twenty with ten-frames
@@ -265,6 +271,81 @@ test('makeRound produces 10 valid questions, deterministic per seed', () => {
   const r1 = JSON.stringify(makeRound(4, makeRng(1)));
   const r2 = JSON.stringify(makeRound(4, makeRng(2)));
   assert.notEqual(r1, r2);
+});
+
+test('every round contains 10 distinct examples (no repeats)', () => {
+  for (let level = 1; level <= MAX_LEVEL; level++) {
+    for (let seed = 1; seed <= 80; seed++) {
+      const round = makeRound(level, makeRng(seed * 131 + level));
+      assert.equal(round.length, 10);
+      const keys = round.map(questionKey);
+      assert.equal(new Set(keys).size, 10, `level ${level} seed ${seed} repeats: ${keys.join(' | ')}`);
+      for (const q of round) checkQuestion(q, level);
+      const emojis = round.map((q) => q.visual && q.visual.emoji).filter(Boolean);
+      assert.equal(new Set(emojis).size, emojis.length, `level ${level} repeated an object emoji in one round`);
+    }
+  }
+});
+
+test('counting grows gradually: level 1 counts to 10, level 2 practises up to 20', () => {
+  const counts1 = makeRound(1, makeRng(5)).map((q) => q.visual.count).sort((a, b) => a - b);
+  assert.deepEqual(counts1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+  const counts2 = makeRound(2, makeRng(5)).map((q) => q.visual.count);
+  assert.equal(new Set(counts2).size, 10);
+  assert.ok(Math.min(...counts2) >= 5 && Math.max(...counts2) <= 20);
+
+  let seenBig = false;
+  for (let seed = 1; seed <= 60; seed++) {
+    const round = makeRound(2, makeRng(seed * 17));
+    const max = Math.max(...round.map((q) => q.visual.count));
+    assert.ok(max <= 20);
+    if (max > 10) seenBig = true;
+  }
+  assert.ok(seenBig, 'level 2 should sometimes count above 10');
+});
+
+test('tight domains never repeat, retries included', () => {
+  for (let level = 1; level <= 6; level++) {
+    for (let seed = 1; seed <= 40; seed++) {
+      const round = makeRound(level, makeRng(seed * 3 + level));
+      assert.equal(new Set(round.map(questionKey)).size, 10, `level ${level} repeats`);
+    }
+  }
+  // A missed question's retry replaces a planned slot and must not duplicate the rest.
+  for (const level of [1, 3, 5]) {
+    const base = makeRound(level, makeRng(9 + level));
+    const next = scheduleRetry(base, 0, level, base[0], makeRng(100 + level));
+    assert.equal(new Set(next.map(questionKey)).size, 10, `level ${level} retry duplicated content`);
+    assert.equal(next[3].isRetry, true);
+    for (const q of next) checkQuestion(q, level);
+  }
+});
+
+test('makeQuestionLike avoids excluded content', () => {
+  const q = makeQuestion(3, makeRng(4));
+  const like = makeQuestionLike(q, 3, makeRng(5), [questionKey(q)]);
+  assert.equal(like.type, q.type);
+  assert.notEqual(questionKey(like), questionKey(q));
+
+  const round4 = makeRound(4, makeRng(8));
+  const keys4 = round4.map(questionKey);
+  const avoided = makeQuestionLike(makeQuestion(4, makeRng(2)), 4, makeRng(3), keys4);
+  assert.ok(!keys4.includes(questionKey(avoided)), 'like avoids every excluded key when options exist');
+});
+
+test('saved progress stays compatible (same storage key and state shape)', () => {
+  assert.equal(STORAGE_KEY, 'pocitajko.state.v1');
+  const oldSaved = {
+    version: 1, buddy: 'unicorn', stars: 37, totalAnswered: 41, totalCorrect: 37,
+    bestCombo: 9, roundsPlayed: 5, dayStreak: 2, lastPlayedDate: '2026-12-20', soundOn: true,
+  };
+  const loaded = sanitizeState(oldSaved);
+  assert.equal(loaded.stars, 37);
+  assert.equal(levelFromStars(loaded.stars), 4);
+  assert.equal(loaded.buddy, 'unicorn');
+  assert.equal(loaded.bestCombo, 9);
+  assert.deepEqual(loaded.byType, emptyByType());
 });
 
 test('rounds avoid identical consecutive questions', () => {

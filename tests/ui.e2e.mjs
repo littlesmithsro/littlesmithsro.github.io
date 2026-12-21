@@ -473,6 +473,7 @@ try {
   await waitScreen('quiz');
   let q = await probeQuestion();
   await assertQuestionConsistent(q, 'Q1');
+  const round1Answers = [q.answer];
   assert.equal(q.pipIndex, 0);
   assert.equal(q.pipCount, 10);
   assert.equal(q.stars, 0);
@@ -503,6 +504,7 @@ try {
   // Q2: two wrong answers → hint appears on the correct choice, then tap it
   q = await probeQuestion();
   await assertQuestionConsistent(q, 'Q2');
+  round1Answers.push(q.answer);
   assert.equal(q.pipIndex, 1);
   const wrongVals = q.choices.filter((c) => c.value !== q.answer).map((c) => c.value).slice(0, 2);
   await tap(await choiceSelector(wrongVals[0]));
@@ -532,8 +534,13 @@ try {
     assert.equal(q.pipIndex, i, `expected pip ${i}`);
     assert.equal(q.retry, i === 3 || i === 4, `Q${i + 1} retry flag should be ${i === 3 || i === 4}`);
     if (q.retry) assert.ok(q.prompt.includes('Koľko'), `retry Q${i + 1} should practise counting`);
+    round1Answers.push(q.answer);
     await answerCorrectly(q, i);
   }
+  // All 10 counting examples in one round are different: counts 1..10 exactly once,
+  // even after the two retries replaced planned slots.
+  assert.equal(new Set(round1Answers).size, 10, `round 1 repeated a count: ${round1Answers.join(',')}`);
+  assert.deepEqual([...round1Answers].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   await waitScreen('summary');
   let st = await readState();
   assert.equal(st.stars, 8, 'round 1 should earn 8 stars');
@@ -690,11 +697,47 @@ try {
   assert.equal(await evaluate(`document.getElementById('home-buddy').textContent.trim()`), '🐼');
   assert.equal((await readState()).buddy, 'panda');
 
+  step('8b · Úroveň 2: počítanie do 20, 10 rôznych príkladov, layout v oboch orientáciách');
+  await setState({ stars: 10, buddy: 'panda' });
+  await waitScreen('home');
+  assert.equal(await evaluate(`document.getElementById('home-level').textContent`), 'Úroveň 2 · Počítadlo');
+  await tap('#play-btn');
+  await waitScreen('quiz');
+  const answers2 = [];
+  let landscapeChecked = false;
+  for (let i = 0; i < 10; i++) {
+    q = await probeQuestion();
+    await assertQuestionConsistent(q, `level2 Q${i + 1}`);
+    assert.equal(q.eqParts.length, 0, 'level 2 shows counting questions only');
+    assert.ok(q.answer >= 5 && q.answer <= 20, `level 2 count out of range: ${q.answer}`);
+    assert.equal(q.objs, q.answer, 'counting visual shows exactly the answer');
+    assert.equal(q.retry, false);
+    answers2.push(q.answer);
+    assertLayout(await collectLayout(), `quiz 768x1024 level2 Q${i + 1} (count=${q.answer})`);
+    if (!landscapeChecked && q.answer >= 12) {
+      landscapeChecked = true;
+      await setViewport(1024, 768);
+      await sleep(220);
+      assertLayout(await collectLayout(), `quiz 1024x768 level2 count=${q.answer}`);
+      await shot('10b-level2-landscape');
+      await setViewport(768, 1024);
+      await sleep(220);
+    }
+    if (i === 0) await shot('10a-level2-portrait');
+    await answerCorrectly(q, i);
+  }
+  assert.equal(new Set(answers2).size, 10, `level 2 round repeated a count: ${answers2.join(',')}`);
+  assert.ok(answers2.some((a) => a > 10), 'level 2 round should include counts above 10');
+  await waitScreen('summary');
+  assert.equal(await evaluate(`document.getElementById('summary-earned').textContent`), '+10');
+  await tap('#summary-home');
+  await waitScreen('home');
+
   step('9 · Vyššia úroveň (3): príklady s rovnicou, landscape 1024×768, level-up na 4');
   await setViewport(1024, 768);
   await setState({ stars: 20, buddy: 'panda' });
   await waitScreen('home');
-  assert.equal(await evaluate(`document.getElementById('home-level').textContent`), 'Úroveň 3 · Sčítanie do 5');
+  assert.equal(await evaluate(`document.getElementById('home-level').textContent`), 'Úroveň 3 · Sčítanie do 6');
   const homeLandscape = await collectLayout();
   assertLayout(homeLandscape, 'home 1024x768');
   await shot('08-home-landscape');

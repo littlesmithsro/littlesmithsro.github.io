@@ -7,11 +7,11 @@ Hravá matematika pre predškolákov (5 rokov) — statická PWA bez závislost�
 ## Čo to vie
 
 - **12 úrovní** (každých 10 hviezd nová úroveň):
-  1. Prvé kroky — počítanie do 5
-  2. Počítadlo — počítanie do 10
-  3. Sčítanie do 5
+  1. Prvé kroky — počítanie do 10
+  2. Počítadlo — počítanie do 20 (od 5 do 20 predmetov)
+  3. Sčítanie do 6
   4. Sčítanie do 10
-  5. Odčítanie do 5
+  5. Odčítanie do 6
   6. Odčítanie do 10
   7. Zmätok čísel — sčítanie aj odčítanie do 10
   8. Chýbajúce číslo — `2 + ? = 5`
@@ -19,13 +19,13 @@ Hravá matematika pre predškolákov (5 rokov) — statická PWA bez závislost�
   10. Do dvadsať — `10 + 4`, `14 − 2` s desaťrámčekom
   11. Majster do 20 — chýbajúce číslo do 20
   12. Hviezdny majster — mix všetkého
-- **Kolo = 10 príkladov.** Správna odpoveď na prvý pokus = ⭐. Pri dvoch chybách appka správnu odpoveď zvýrazní, predmety postupne rozsvieti a nahlas ich spočíta (bez hviezdy, bez trestu). Zle zodpovedaný typ sa o 3 otázky vráti ako podobný príklad (retry; retry sa už neopakuje).
+- **Kolo = 10 príkladov a každý je iný.** Kolo sa skladá bez opakovania (iná rovnica / iné číslo / iné porovnanie), aj objekty sú v rámci kola rôzne. Správna odpoveď na prvý pokus = ⭐. Pri dvoch chybách appka správnu odpoveď zvýrazní, predmety postupne rozsvieti a nahlas ich spočíta (bez hviezdy, bez trestu). Zle zodpovedaný typ sa o 3 otázky vráti ako podobný príklad (retry nahradí plánovaný slot a tiež sa neopakuje; retry sa už ďalej neopakuje).
 - **Hlas:** zadanie sa číta nahlas (sk `speechSynthesis`), pochvala aj povzbudenie sú hlasové, pri dvoch chybách odznie počítanie a správna odpoveď, po level-upe nahlas zaznie nová samolepka. Po 6,5 s bez odpovede príde jemná výzva „Vyber správne číslo." a tlačidlá poskočia.
 - **Odmeny:** hviezdy, úroveň, séria (`🔥 Séria 3!`), denný streak, **zbierka 12 zvieratiek** (jedno za každú úroveň), kamarát (🦄 🐰 🐱 🐼), ktorý reaguje a povzbudzuje, konfety a zvuky.
 - **Pre 5-ročnú:** všetko vizuálne (predmety na počítanie, rovnice, desaťrámček), žiadne písanie; odpovede sú 4 veľké farebné tlačidlá (alebo 2 pri porovnávaní), v landscape sú príklad a odpovede vedľa seba. Zadanie sa dá prečítať nahlas (slovenský `speechSynthesis`) a prehrať tlačidlom 🔊.
 - **Rodičovská zóna** (⚙️ vpravo hore): brána otázkou `7 × 8`, štatistiky (hviezdy, úroveň, počet príkladov, úspešnosť na prvý pokus, najdlhšia séria, kolá, dni v rade, zbierka), **úspešnosť podľa typu príkladu** (počítanie / + / − / chýbajúce číslo / porovnávanie / dvojčatá), dvojklikový reset.
 - **Odolnosť na tablet:** odchod 🏠 uprostred kola sa najprv spýta („Pokračovať / 🚪 Ukončiť", aj hlasom), `Screen Wake Lock` drží display zapnutý počas hry, PWA install tlačidlo (Chrome/Android) + tip „Zdieľať → Pridať na plochu" pre iPad.
-- **PWA:** `manifest.webmanifest`, ikony, `sw.js` (network-first s cache fallbackom — offline), `localStorage` (kľúč `pocitajko.state.v1`).
+- **PWA:** `manifest.webmanifest`, ikony, `sw.js` (network-first s cache fallbackom — offline), `localStorage` (kľúč `pocitajko.state.v1`). Levely a štruktúra state sa nemenia, takže uložený progres (hviezdy, úroveň, zbierka, štatistiky) zostáva zachovaný.
 
 ## Štruktúra
 
