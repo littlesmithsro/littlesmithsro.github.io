@@ -48,6 +48,15 @@ export const ENCOURAGE = ['Skús ešte raz!', 'Ešte raz, to dáš!', 'Nevadí, 
 export const CHEERS = ['Zvládneš to!', 'Poďme!', 'Sústred sa!', 'Ideš!', 'To dáš!'];
 export const OBJECTS = ['🍓', '🍎', '⭐', '🐞', '🐟', '🦋', '🌸', '🚗', '⚽', '🍪', '🎈', '🐥'];
 
+export const TYPES = ['count', 'add', 'sub', 'missing', 'compare', 'doubles'];
+
+// Slovak number words for spoken counting ("jeden, dva, tri…").
+export const NUMBER_WORDS = [
+  'nula', 'jeden', 'dva', 'tri', 'štyri', 'päť', 'šesť', 'sedem', 'osem', 'deväť', 'desať',
+  'jedenásť', 'dvanásť', 'trinásť', 'štrnásť', 'pätnásť', 'šestnásť', 'sedemnásť', 'osemnásť',
+  'devätnásť', 'dvadsať',
+];
+
 // ---------------------------------------------------------------------------
 // RNG + small helpers
 // ---------------------------------------------------------------------------
@@ -277,6 +286,47 @@ export function makeRound(level, rng = Math.random, length = ROUND_LENGTH) {
   return out;
 }
 
+// Generates a fresh question practising the same skill as `q` (used to re-ask missed items).
+export function makeQuestionLike(q, level, rng = Math.random) {
+  const lvl = clampLevel(level);
+  switch (q && q.type) {
+    case 'count':
+      return countQ(rng, lvl <= 1 ? 5 : 10);
+    case 'add':
+      return q.visual && q.visual.kind === 'tenadd'
+        ? add20Q(rng)
+        : addQ(rng, lvl <= 3 ? 5 : 10, lvl <= 3 ? 6 : 10);
+    case 'sub':
+      return q.visual && q.visual.kind === 'tensub' ? sub20Q(rng) : subQ(rng, lvl <= 5 ? 5 : 10);
+    case 'missing':
+      return missingQ(rng, q.visual ? 10 : 20, { visual: !!q.visual });
+    case 'compare':
+      return compareQ(rng);
+    case 'doubles':
+      return doublesQ(rng);
+    default:
+      return makeQuestion(lvl, rng);
+  }
+}
+
+// Schedules a similar question a few slots after a missed one. Returns a new array
+// (or the same array when there is no room). Retry questions never spawn retries.
+export function scheduleRetry(questions, currentIndex, level, missed, rng = Math.random) {
+  if (!Array.isArray(questions) || !missed || missed.isRetry) return questions;
+  let start = Math.min(questions.length - 1, currentIndex + 3);
+  if (start <= currentIndex) start = currentIndex + 1;
+  for (let i = start; i < questions.length; i++) {
+    if (questions[i] && !questions[i].isRetry) {
+      const retry = makeQuestionLike(missed, level, rng);
+      retry.isRetry = true;
+      const next = questions.slice();
+      next[i] = retry;
+      return next;
+    }
+  }
+  return questions;
+}
+
 // ---------------------------------------------------------------------------
 // Levels, stars, stickers
 // ---------------------------------------------------------------------------
@@ -316,6 +366,10 @@ export function stickerForLevel(level) {
 // Player state
 // ---------------------------------------------------------------------------
 
+export function emptyByType() {
+  return Object.fromEntries(TYPES.map((t) => [t, { answered: 0, correct: 0 }]));
+}
+
 export function defaultState() {
   return {
     version: 1,
@@ -323,6 +377,7 @@ export function defaultState() {
     stars: 0,
     totalAnswered: 0,
     totalCorrect: 0,
+    byType: emptyByType(),
     bestCombo: 0,
     roundsPlayed: 0,
     dayStreak: 0,
@@ -339,12 +394,23 @@ export function sanitizeState(raw) {
     return Number.isFinite(n) && n >= 0 ? Math.floor(n) : def;
   };
   const answered = int(raw.totalAnswered);
+  const byType = emptyByType();
+  if (raw.byType && typeof raw.byType === 'object') {
+    for (const t of TYPES) {
+      const src = raw.byType[t];
+      if (src && typeof src === 'object') {
+        const a = int(src.answered);
+        byType[t] = { answered: a, correct: Math.min(int(src.correct), a) };
+      }
+    }
+  }
   return {
     version: 1,
     buddy: BUDDIES.some((b) => b.id === raw.buddy) ? raw.buddy : null,
     stars: int(raw.stars),
     totalAnswered: answered,
     totalCorrect: Math.min(int(raw.totalCorrect), answered),
+    byType,
     bestCombo: int(raw.bestCombo),
     roundsPlayed: int(raw.roundsPlayed),
     dayStreak: int(raw.dayStreak),
@@ -356,11 +422,20 @@ export function sanitizeState(raw) {
 }
 
 // Applied once per resolved question. Stars and "correct" count only first-try answers.
-export function applyResult(state, firstTry) {
+// Optional `type` updates the per-skill counters shown in the parent zone.
+export function applyResult(state, firstTry, type = null) {
   const next = { ...state, totalAnswered: state.totalAnswered + 1 };
   if (firstTry) {
     next.totalCorrect = state.totalCorrect + 1;
     next.stars = state.stars + 1;
+  }
+  if (type && TYPES.includes(type)) {
+    const base = state.byType || emptyByType();
+    const cur = base[type] || { answered: 0, correct: 0 };
+    next.byType = {
+      ...base,
+      [type]: { answered: cur.answered + 1, correct: cur.correct + (firstTry ? 1 : 0) },
+    };
   }
   return next;
 }

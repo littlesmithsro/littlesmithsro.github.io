@@ -242,6 +242,11 @@ button:focus-visible { outline: 4px solid #2b6cff; outline-offset: 3px; }
 .visual.big .obj { font-size: clamp(40px, 9vmin, 88px); }
 .obj.gone { opacity: .22; filter: grayscale(1); transform: rotate(-8deg); }
 .obj.ghost { opacity: .16; filter: grayscale(1); }
+.obj.counting {
+  position: relative; z-index: 2; opacity: 1 !important;
+  filter: grayscale(0) drop-shadow(0 0 12px rgba(255, 154, 46, .95));
+  transform: scale(1.28); transition: transform .18s ease, filter .18s ease;
+}
 .viz-ten .obj, .tenframe .obj, .ten-rest .obj { font-size: clamp(18px, 3.2vmin, 34px); }
 
 .compare-nums { display: flex; align-items: center; justify-content: center; gap: clamp(12px, 2.4vmin, 28px); }
@@ -290,7 +295,7 @@ button:focus-visible { outline: 4px solid #2b6cff; outline-offset: 3px; }
   animation: shake .4s ease;
   background: #cfd8ea; color: #8b99b8; box-shadow: 0 5px 0 #b3c0da;
 }
-.choice.hint { box-shadow: 0 0 0 6px rgba(67, 207, 139, .65), 0 9px 0 var(--btn-shadow); animation: hintPulse 1s ease infinite; }
+.choice.hinted { box-shadow: 0 0 0 6px rgba(67, 207, 139, .65), 0 9px 0 var(--btn-shadow); animation: hintPulse 1s ease infinite; }
 .choices.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .choices.two .choice { min-height: clamp(110px, 18vh, 190px); }
 
@@ -311,7 +316,8 @@ button:focus-visible { outline: 4px solid #2b6cff; outline-offset: 3px; }
   transition: transform .75s cubic-bezier(.45, -.25, .3, 1.1), opacity .75s ease;
   will-change: transform, opacity;
 }
-#confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 55; }
+/* Confetti sits behind the UI (above the background, below #app) so it never hides text or the reward. */
+#confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
 
 /* ---------- summary ---------- */
 .summary { gap: clamp(6px, 1.4vh, 16px); }
@@ -434,6 +440,48 @@ button:focus-visible { outline: 4px solid #2b6cff; outline-offset: 3px; }
   .buddy-options { width: 100%; }
   .home-main { gap: 10px; }
 }
+
+/* ---------- quiz quit modal ---------- */
+.modal {
+  position: absolute; inset: 0; z-index: 45; padding: 20px;
+  background: rgba(43, 58, 103, .45); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  display: flex; align-items: center; justify-content: center;
+}
+.modal-card {
+  background: #fff; border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: clamp(16px, 3vmin, 30px) clamp(18px, 4vmin, 40px);
+  display: flex; flex-direction: column; align-items: center; gap: clamp(6px, 1.2vh, 12px);
+  max-width: min(560px, 92vw); text-align: center;
+  animation: rewardIn .25s cubic-bezier(.3, 1.5, .5, 1) both;
+}
+.modal-emoji { font-size: clamp(40px, 8vmin, 68px); line-height: 1; }
+.modal-title { margin: 0; font-size: clamp(22px, 4vmin, 36px); font-weight: 900; }
+.modal-sub { margin: 0; font-size: clamp(14px, 2.2vmin, 20px); font-weight: 800; color: var(--ink-soft); }
+.modal-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+.modal-actions .btn-play { font-size: clamp(20px, 3.4vmin, 32px); padding: .4em 1.05em; }
+.modal-actions .btn-soft { font-size: clamp(16px, 2.4vmin, 22px); padding: .55em 1.1em; }
+
+/* gentle nudge when a child hesitates on a question */
+.choices.nudge .choice { animation: hintPulse .7s ease 2; }
+
+/* ---------- parent: per-type stats ---------- */
+.type-title {
+  width: 100%; text-align: left; font-size: clamp(12px, 1.9vmin, 16px); font-weight: 900;
+  color: var(--ink-soft); text-transform: uppercase; letter-spacing: .06em;
+}
+.type-grid { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.type-grid .hint { grid-column: 1 / -1; }
+.type-row {
+  background: #f4f8ff; border-radius: 14px; padding: .45em .7em;
+  display: flex; flex-direction: column; gap: 5px; text-align: left;
+}
+.type-head {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  font-size: clamp(12px, 1.8vmin, 15px); font-weight: 800;
+}
+.type-head span:last-child { color: var(--ink-soft); white-space: nowrap; }
+.type-bar { height: 8px; border-radius: 999px; background: rgba(43, 58, 103, .14); overflow: hidden; }
+.type-bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #ffd23f, #ff9a2e); }
 
 /* ---------- keyframes ---------- */
 @keyframes drift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(4vmax, 3vmax, 0) scale(1.12); } }

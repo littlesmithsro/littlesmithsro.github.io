@@ -72,7 +72,7 @@
         <div class="pill stars-pill" id="quiz-stars-pill">⭐ <span id="quiz-stars">0</span></div>
       </div>
       <div class="quiz-main">
-        <div class="qcard">
+        <div class="qcard" id="qcard">
           <div class="qhead">
             <div class="buddy-mini" id="quiz-buddy" aria-hidden="true">🦄</div>
             <div class="bubble small" id="quiz-bubble">Poďme na to!</div>
@@ -87,6 +87,17 @@
         <div class="choices" id="choices"></div>
       </div>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <div class="modal" id="quit-modal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="quit-title">
+          <div class="modal-emoji" aria-hidden="true">🤔</div>
+          <p class="modal-title" id="quit-title">Chceš ukončiť kolo?</p>
+          <p class="modal-sub">Hviezdy, ktoré už máš, ti zostanú.</p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-play" id="quit-continue">Pokračovať <span aria-hidden="true">▶</span></button>
+            <button type="button" class="btn btn-soft" id="quit-leave">🚪 Ukončiť</button>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- 4 · Koniec kola -->
@@ -143,9 +154,13 @@
         </div>
         <div id="parent-stats" class="parent-card" hidden>
           <div class="stats-grid" id="stats-grid"></div>
+          <div class="type-title">Podľa typu príkladu</div>
+          <div class="type-grid" id="type-grid"></div>
           <div class="parent-actions">
+            <button type="button" class="btn btn-soft" id="install-btn" hidden>📲 Nainštalovať appku</button>
             <button type="button" class="btn btn-danger" id="reset-btn">Vynulovať postup</button>
           </div>
+          <p class="hint" id="install-tip">📲 Na iPade: Zdieľať → Pridať na plochu. Appka sa spustí na celú obrazovku a funguje aj bez internetu.</p>
           <p class="hint">Postup sa ukladá len v tomto prehliadači (localStorage).</p>
         </div>
       </div>

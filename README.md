@@ -19,10 +19,12 @@ Hravá matematika pre predškolákov (5 rokov) — statická PWA bez závislost�
   10. Do dvadsať — `10 + 4`, `14 − 2` s desaťrámčekom
   11. Majster do 20 — chýbajúce číslo do 20
   12. Hviezdny majster — mix všetkého
-- **Kolo = 10 príkladov.** Správna odpoveď na prvý pokus = ⭐. Pri dvoch chybách appka správnu odpoveď zvýrazní (bez hviezdy, bez trestu).
+- **Kolo = 10 príkladov.** Správna odpoveď na prvý pokus = ⭐. Pri dvoch chybách appka správnu odpoveď zvýrazní, predmety postupne rozsvieti a nahlas ich spočíta (bez hviezdy, bez trestu). Zle zodpovedaný typ sa o 3 otázky vráti ako podobný príklad (retry; retry sa už neopakuje).
+- **Hlas:** zadanie sa číta nahlas (sk `speechSynthesis`), pochvala aj povzbudenie sú hlasové, pri dvoch chybách odznie počítanie a správna odpoveď, po level-upe nahlas zaznie nová samolepka. Po 6,5 s bez odpovede príde jemná výzva „Vyber správne číslo." a tlačidlá poskočia.
 - **Odmeny:** hviezdy, úroveň, séria (`🔥 Séria 3!`), denný streak, **zbierka 12 zvieratiek** (jedno za každú úroveň), kamarát (🦄 🐰 🐱 🐼), ktorý reaguje a povzbudzuje, konfety a zvuky.
 - **Pre 5-ročnú:** všetko vizuálne (predmety na počítanie, rovnice, desaťrámček), žiadne písanie; odpovede sú 4 veľké farebné tlačidlá (alebo 2 pri porovnávaní), v landscape sú príklad a odpovede vedľa seba. Zadanie sa dá prečítať nahlas (slovenský `speechSynthesis`) a prehrať tlačidlom 🔊.
-- **Rodičovská zóna** (⚙️ vpravo hore): brána otázkou `7 × 8`, štatistiky (hviezdy, úroveň, počet príkladov, úspešnosť na prvý pokus, najdlhšia séria, kolá, dni v rade, zbierka), dvojklikový reset.
+- **Rodičovská zóna** (⚙️ vpravo hore): brána otázkou `7 × 8`, štatistiky (hviezdy, úroveň, počet príkladov, úspešnosť na prvý pokus, najdlhšia séria, kolá, dni v rade, zbierka), **úspešnosť podľa typu príkladu** (počítanie / + / − / chýbajúce číslo / porovnávanie / dvojčatá), dvojklikový reset.
+- **Odolnosť na tablet:** odchod 🏠 uprostred kola sa najprv spýta („Pokračovať / 🚪 Ukončiť", aj hlasom), `Screen Wake Lock` drží display zapnutý počas hry, PWA install tlačidlo (Chrome/Android) + tip „Zdieľať → Pridať na plochu" pre iPad.
 - **PWA:** `manifest.webmanifest`, ikony, `sw.js` (network-first s cache fallbackom — offline), `localStorage` (kľúč `pocitajko.state.v1`).
 
 ## Štruktúra
@@ -63,5 +65,5 @@ GitHub Pages user site — repo `littlesmithsro/littlesmithsro.github.io`, branc
 
 ## Známe drobnosti
 
-- Konfety pri level-upe letia krátko (~2 s) nad kartou odmeny; dajú sa kedykoľvek presunúť pod obsah.
-- `speechSynthesis` je best-effort: na zariadení bez slovenského hlasu prečíta zadanie default hlasom alebo potichu.
+- `speechSynthesis` a `Screen Wake Lock` sú best-effort: na zariadení bez slovenského hlasu prečíta zadanie default hlasom alebo potichu; wake lock sa ticho preskočí, ak ho prehliadač nepodporuje.
+- Konfety sú v `#confetti` s `z-index: 0` (nad pozadím, pod UI) — neprekrývajú text ani odmenu.

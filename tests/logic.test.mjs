@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BUDDIES, STICKERS, LEVELS, MAX_LEVEL, ROUND_LENGTH, STARS_PER_LEVEL,
-  makeRng, makeChoices, makeQuestion, makeRound,
+  makeRng, makeChoices, makeQuestion, makeRound, makeQuestionLike, scheduleRetry,
   levelFromStars, levelInfo, unlockedStickerCount, stickerForLevel,
   defaultState, sanitizeState, applyResult, dateString, dayWord, registerPlayDay,
+  TYPES, NUMBER_WORDS, emptyByType,
 } from '../js/logic.js';
 
-const TYPES = ['count', 'add', 'sub', 'missing', 'compare', 'doubles'];
+
 
 test('level tables are consistent', () => {
   assert.equal(LEVELS.length, MAX_LEVEL);
@@ -366,7 +367,83 @@ test('day streak counts consecutive calendar days', () => {
   assert.deepEqual(registerPlayDay(z, 'not-a-date'), z);
 });
 
-test('dateString and dayWord use Slovak plural forms', () => {
+test('number words cover 0..20 and types table is complete', () => {
+  assert.equal(NUMBER_WORDS.length, 21);
+  for (let i = 0; i <= 20; i++) {
+    assert.equal(typeof NUMBER_WORDS[i], 'string');
+    assert.ok(NUMBER_WORDS[i].length > 0);
+  }
+  assert.equal(NUMBER_WORDS[3], 'tri');
+  assert.equal(NUMBER_WORDS[10], 'desať');
+  assert.equal(NUMBER_WORDS[20], 'dvadsať');
+  assert.deepEqual(Object.keys(emptyByType()), TYPES);
+});
+
+test('byType counters track per-skill results and sanitize safely', () => {
+  let s = defaultState();
+  s = applyResult(s, true, 'add');
+  s = applyResult(s, false, 'add');
+  s = applyResult(s, true, 'count');
+  assert.deepEqual(s.byType.add, { answered: 2, correct: 1 });
+  assert.deepEqual(s.byType.count, { answered: 1, correct: 1 });
+  assert.deepEqual(s.byType.sub, { answered: 0, correct: 0 });
+
+  const before = JSON.stringify(s.byType);
+  s = applyResult(s, true, 'nonsense');
+  assert.equal(JSON.stringify(s.byType), before, 'unknown type is ignored');
+
+  const dirty = sanitizeState({
+    totalAnswered: 3,
+    byType: { add: { answered: 4, correct: 9 }, sub: 'x', hack: { answered: 5, correct: 5 } },
+  });
+  assert.deepEqual(dirty.byType.add, { answered: 4, correct: 4 });
+  assert.deepEqual(dirty.byType.sub, { answered: 0, correct: 0 });
+  assert.equal(dirty.byType.hack, undefined);
+});
+
+test('makeQuestionLike practises the same skill as the missed question', () => {
+  for (let level = 1; level <= MAX_LEVEL; level++) {
+    for (let seed = 1; seed <= 120; seed++) {
+      const q = makeQuestion(level, makeRng(seed * 6151 + level));
+      const like = makeQuestionLike(q, level, makeRng(seed * 37 + level));
+      assert.equal(like.type, q.type, `level ${level}: ${q.type} -> ${like.type}`);
+      checkQuestion(like, level);
+      if (q.type === 'add') assert.equal(like.visual.kind === 'tenadd', q.visual.kind === 'tenadd');
+      if (q.type === 'sub') assert.equal(like.visual.kind === 'tensub', q.visual.kind === 'tensub');
+      if (q.type === 'missing') assert.equal(!!like.visual, !!q.visual);
+    }
+  }
+});
+
+test('scheduleRetry inserts a similar retry a few questions later', () => {
+  const base = makeRound(4, makeRng(21));
+  const missed = base[0];
+  const next = scheduleRetry(base, 0, 4, missed, makeRng(77));
+  assert.notEqual(next, base, 'returns a new array');
+  assert.equal(next.length, base.length, 'keeps the round length');
+  assert.equal(base[3].isRetry, undefined, 'does not mutate the original array');
+  assert.equal(next[0], base[0]);
+  assert.equal(next[3].isRetry, true);
+  assert.equal(next[3].type, missed.type);
+  checkQuestion(next[3], 4);
+
+  // A retry question never spawns another retry.
+  assert.equal(scheduleRetry(next, 3, 4, next[3], makeRng(1)), next);
+
+  // Last question has no room for a retry.
+  const last = base.length - 1;
+  assert.equal(scheduleRetry(base, last, 4, base[last], makeRng(1)), base);
+
+  // Occupied retry slots are skipped.
+  const mq = makeRound(7, makeRng(5));
+  let arr = scheduleRetry(mq, 0, 7, mq[0], makeRng(2)); // retry at slot 3
+  arr = scheduleRetry(arr, 0, 7, mq[0], makeRng(3)); // slot 3 taken -> slot 4
+  assert.equal(arr[3].isRetry, true);
+  assert.equal(arr[4].isRetry, true);
+  assert.equal(arr[5].isRetry, undefined);
+});
+
+test('dayWord uses Slovak plural forms', () => {
   assert.equal(dateString(new Date(2026, 11, 21)), '2026-12-21');
   assert.equal(dateString(new Date(2026, 0, 5)), '2026-01-05');
   assert.equal(dayWord(1), 'deň');

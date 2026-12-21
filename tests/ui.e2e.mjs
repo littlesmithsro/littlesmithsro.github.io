@@ -306,6 +306,8 @@ async function probeQuestion() {
     return {
       screen: document.body.dataset.screen,
       prompt, eqParts, objs, ghosts, gones, cmp, choices, answer,
+      retry: $('qcard').dataset.retry === '1',
+      counting: document.querySelectorAll('#q-visual .obj.counting').length,
       maxDelay: delays.length ? Math.max(...delays) : 0,
       pipCount: pips.length,
       pipIndex: pips.findIndex((p) => p.classList.contains('now')),
@@ -507,7 +509,12 @@ try {
   await tap(await choiceSelector(wrongVals[1]));
   const hinted = await probeQuestion();
   const correctBtn = hinted.choices.find((c) => c.value === q.answer);
-  assert.ok(correctBtn.cls.includes('hint'), 'correct choice should be hinted after two misses');
+  assert.ok(correctBtn.cls.includes('hinted'), 'correct choice should be hinted after two misses');
+  // Count-along: after two misses the objects light up one by one and the voice counts them.
+  await sleep(950);
+  const teachState = await probeQuestion();
+  assert.ok(teachState.counting >= 1, `count-along should highlight objects one by one (counting=${teachState.counting})`);
+  await shot('03b-quiz-hint');
   await tap(await choiceSelector(q.answer));
   await waitFor(`(() => { const p = [...document.querySelectorAll('#pips .pip')]; return document.body.dataset.screen === 'summary' || p.findIndex(x => x.classList.contains('now')) === 2; })()`, { timeout: 4000, label: 'advance after Q2' });
   await sleep(200);
@@ -516,11 +523,15 @@ try {
   assert.equal(st1.totalAnswered, 2);
   assert.equal(st1.totalCorrect, 0);
 
-  // Q3..Q10 correct on the first try → 8 stars, still level 1 (8 < 10)
+  // Q3..Q10 correct on the first try → 8 stars, still level 1 (8 < 10).
+  // Missed Q1 (slot 0) must come back as a similar counting question at slot 3;
+  // missed Q2 (slot 1) at slot 4 — and retries never chain further.
   for (let i = 2; i < 10; i++) {
     q = await probeQuestion();
     await assertQuestionConsistent(q, `Q${i + 1}`);
     assert.equal(q.pipIndex, i, `expected pip ${i}`);
+    assert.equal(q.retry, i === 3 || i === 4, `Q${i + 1} retry flag should be ${i === 3 || i === 4}`);
+    if (q.retry) assert.ok(q.prompt.includes('Koľko'), `retry Q${i + 1} should practise counting`);
     await answerCorrectly(q, i);
   }
   await waitScreen('summary');
@@ -634,6 +645,12 @@ try {
   assert.ok(statsText.includes('2 · Počítadlo'), `stats should show the level name: ${statsText}`);
   assert.ok(statsText.includes('20'), 'stats show answered count');
   assert.ok(statsText.includes('90 %'), 'stats show first-try accuracy (18/20)');
+  const typeText = await evaluate(`document.getElementById('type-grid').textContent`);
+  assert.ok(typeText.includes('Počítanie'), `type stats should list counting: ${typeText}`);
+  assert.ok(typeText.includes('18/20'), `type stats should show 18/20: ${typeText}`);
+  assert.ok(typeText.includes('90 %'), `type stats should show 90 %: ${typeText}`);
+  const installTip = await evaluate(`document.getElementById('install-tip').textContent`);
+  assert.ok(installTip.includes('Pridať na plochu'), 'iPad install hint should be visible');
   const parentLayout = await collectLayout();
   assertLayout(parentLayout, 'parent 768x1024');
   await shot('07-parent');
@@ -650,6 +667,7 @@ try {
   assert.equal(afterReset.roundsPlayed, 0);
   assert.equal(afterReset.buddy, 'unicorn', 'reset keeps the chosen buddy');
   assert.ok((await evaluate(`document.getElementById('stats-grid').textContent`)).includes('0'));
+  assert.ok((await evaluate(`document.getElementById('type-grid').textContent`)).includes('Zatiaľ žiadne príklady'), 'type stats reset with progress');
   await tap('#parent-back');
   await waitScreen('home');
   assert.equal(await evaluate(`document.getElementById('home-stars').textContent`), '0');
@@ -725,7 +743,24 @@ try {
   const quiz4 = await collectLayout();
   assertLayout(quiz4, 'quiz 768x1024 (level 4)');
   await shot('11-quiz-portrait-eq');
+
+  // Child protection: leaving mid-round asks first, and continuing keeps the same question.
   await tap('#quiz-home');
+  await sleep(150);
+  assert.equal(await evaluate(`document.getElementById('quit-modal').hidden`), false, 'home mid-round asks before leaving');
+  assert.equal(await screenName(), 'quiz', 'still on quiz while the quit modal is open');
+  const quitLayout = await collectLayout();
+  assertLayout(quitLayout, 'quit modal 768x1024');
+  await shot('11b-quit-modal');
+  await tap('#quit-continue');
+  await sleep(150);
+  assert.equal(await evaluate(`document.getElementById('quit-modal').hidden`), true);
+  assert.equal(await screenName(), 'quiz');
+  const qAgain = await probeQuestion();
+  assert.equal(qAgain.pipIndex, 0, 'continuing keeps the same question');
+  await tap('#quiz-home');
+  await sleep(150);
+  await tap('#quit-leave');
   await waitScreen('home');
   assert.equal(await evaluate(`document.getElementById('home-stars').textContent`), '30');
   assert.equal(await evaluate(`document.getElementById('home-buddy').textContent.trim()`), '🐼');
@@ -747,7 +782,9 @@ try {
   assertLayout(collMax, 'collection max 768x1024');
   await shot('13-collection-max');
 
-  step('12 · Žiadne chyby v konzole');
+  step('12 · Konfety pod obsah, žiadne chyby v konzole');
+  const zIndexes = await evaluate(`({ confetti: Number(getComputedStyle(document.getElementById('confetti')).zIndex), app: Number(getComputedStyle(document.getElementById('app')).zIndex) })`);
+  assert.ok(zIndexes.confetti < zIndexes.app, `confetti must sit behind the UI (confetti=${zIndexes.confetti}, app=${zIndexes.app})`);
   assert.deepEqual(pageErrors, [], `page errors: ${JSON.stringify(pageErrors, null, 2)}`);
 
   console.log(`\n✅ UI E2E passed (${steps.length} sections)`);

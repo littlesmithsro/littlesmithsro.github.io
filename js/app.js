@@ -1,7 +1,7 @@
 // Počítajko — UI layer: screens, touch input, sounds, speech, confetti, persistence.
 import {
-  BUDDIES, STICKERS, PRAISE, ENCOURAGE, CHEERS, STORAGE_KEY,
-  makeRound, levelFromStars, levelInfo, unlockedStickerCount,
+  BUDDIES, STICKERS, PRAISE, ENCOURAGE, CHEERS, STORAGE_KEY, TYPES, NUMBER_WORDS,
+  makeRound, scheduleRetry, levelFromStars, levelInfo, unlockedStickerCount,
   defaultState, sanitizeState, applyResult, dateString, dayWord, registerPlayDay,
 } from './logic.js';
 
@@ -30,7 +30,20 @@ let current = null;
 let round = null;
 let currentQ = null;
 let resetArmed = false;
-const timers = { toast: null, next: null, react: null, reset: null };
+let teachTimers = [];
+let quitPausedLocked = false;
+let deferredInstall = null;
+let wakeLock = null;
+const timers = { toast: null, next: null, react: null, reset: null, nudge: null };
+
+const TYPE_LABELS = {
+  count: '🔢 Počítanie',
+  add: '➕ Sčítanie',
+  sub: '➖ Odčítanie',
+  missing: '❓ Chýbajúce číslo',
+  compare: '⚖️ Porovnávanie',
+  doubles: '✨ Dvojčatá',
+};
 
 function saveState() {
   try {
@@ -63,6 +76,27 @@ function showScreen(name) {
     node.setAttribute('aria-hidden', on ? 'false' : 'true');
   }
   document.body.dataset.screen = name;
+  if (name === 'quiz' || name === 'summary') acquireWakeLock();
+  else releaseWakeLock();
+}
+
+// Keep the tablet screen awake while a round / reward screen is open (best effort).
+async function acquireWakeLock() {
+  try {
+    if (!('wakeLock' in navigator) || document.hidden) return;
+    if (wakeLock && !wakeLock.released) return;
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch {
+    wakeLock = null;
+  }
+}
+
+async function releaseWakeLock() {
+  try {
+    if (wakeLock && !wakeLock.released) await wakeLock.release();
+  } catch { /* ignore */ }
+  wakeLock = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +184,37 @@ function speak(text, { force = false } = {}) {
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(u);
   } catch { /* speech is best-effort */ }
+}
+
+function numberWord(n) {
+  return NUMBER_WORDS[n] || String(n);
+}
+
+function clearTeach() {
+  for (const t of teachTimers) clearTimeout(t);
+  teachTimers = [];
+  document.querySelectorAll('#q-visual .obj.counting').forEach((el) => el.classList.remove('counting'));
+}
+
+// After two misses: the correct choice is hinted, then the remaining objects are lit
+// up one by one while a voice counts them and says the correct answer. The child still
+// taps the correct answer themselves (no star, no punishment).
+function startCountAlong(q) {
+  clearTeach();
+  const items = [...document.querySelectorAll('#q-visual .obj:not(.gone):not(.ghost)')];
+  const countable = q.type === 'count' || q.type === 'add' || q.type === 'sub' || q.type === 'doubles'
+    || (q.visual && (q.visual.kind === 'tenadd' || q.visual.kind === 'tensub'));
+  if (countable && items.length > 0 && items.length === q.answer) {
+    const stepMs = 420;
+    items.forEach((el, i) => {
+      teachTimers.push(setTimeout(() => el.classList.add('counting'), 550 + i * stepMs));
+    });
+    const words = items.map((_, i) => numberWord(i + 1)).join(', ');
+    teachTimers.push(setTimeout(() => speak(`${words}.`), 550));
+    teachTimers.push(setTimeout(() => speak(`Správna odpoveď je ${numberWord(q.answer)}.`), 550 + items.length * stepMs + 250));
+  } else {
+    teachTimers.push(setTimeout(() => speak(`Správna odpoveď je ${numberWord(q.answer)}.`), 450));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -353,7 +418,11 @@ function renderHome() {
 
 function goHome() {
   stopSpeaking();
+  clearTeach();
   clearTimeout(timers.next);
+  clearTimeout(timers.nudge);
+  $('quit-modal').hidden = true;
+  quitPausedLocked = false;
   round = null;
   currentQ = null;
   renderHome();
@@ -376,11 +445,16 @@ function toggleSound() {
 
 function startRound() {
   stopSpeaking();
+  clearTeach();
+  clearTimeout(timers.nudge);
+  $('quit-modal').hidden = true;
+  quitPausedLocked = false;
   state = registerPlayDay({ ...state, roundsPlayed: state.roundsPlayed + 1 }, dateString());
   saveState();
   const level = levelFromStars(state.stars);
   round = {
     questions: makeRound(level),
+    level,
     index: 0,
     stars: 0,
     combo: 0,
@@ -456,6 +530,7 @@ function visualHTML(v) {
 
 function renderChoices(q) {
   const wrap = $('choices');
+  wrap.classList.remove('nudge');
   wrap.classList.toggle('two', q.choices.length === 2);
   wrap.innerHTML = q.choices.map((val, i) =>
     `<button type="button" class="choice c${i % 4}" data-value="${val}" style="animation-delay:${i * 45}ms">${val}</button>`
@@ -471,10 +546,13 @@ function setBubble(node, text) {
 
 function renderQuestion() {
   clearTimeout(timers.next);
+  clearTimeout(timers.nudge);
+  clearTeach();
   currentQ = round.questions[round.index];
   round.wrong = 0;
   round.locked = false;
   const q = currentQ;
+  $('qcard').dataset.retry = q.isRetry ? '1' : '0';
   $('q-prompt').textContent = q.prompt;
   $('q-equation').innerHTML = equationHTML(q.equation);
   $('q-equation').hidden = !q.equation;
@@ -487,6 +565,15 @@ function renderQuestion() {
   setBubble($('quiz-bubble'), pickFrom(CHEERS));
   $('quiz-buddy').classList.remove('happy', 'sad');
   speak(q.speak);
+
+  // If the child hesitates for a while, gently nudge the answer buttons and say what to do.
+  const askedQ = q;
+  timers.nudge = setTimeout(() => {
+    if (!round || round.locked || currentQ !== askedQ) return;
+    if (current !== 'quiz' || !$('quit-modal').hidden) return;
+    $('choices').classList.add('nudge');
+    speak('Vyber správne číslo.');
+  }, 6500);
 }
 
 function buddyReact(mood) {
@@ -506,10 +593,35 @@ function showToast(text, ms = 900) {
   timers.toast = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+function openQuitModal() {
+  if (!round) return;
+  quitPausedLocked = round.locked;
+  clearTimeout(timers.next);
+  clearTimeout(timers.nudge);
+  clearTeach();
+  stopSpeaking();
+  $('quit-modal').hidden = false;
+  speak('Chceš ukončiť kolo?');
+}
+
+function closeQuitModal(resume) {
+  $('quit-modal').hidden = true;
+  if (resume && quitPausedLocked) {
+    quitPausedLocked = false;
+    nextQuestion();
+  } else if (!resume) {
+    quitPausedLocked = false;
+  }
+}
+
 function handleAnswer(value, btn) {
   if (!round || round.locked || !currentQ) return;
+  if (!$('quit-modal').hidden) return;
   const q = currentQ;
   stopSpeaking();
+  clearTeach();
+  clearTimeout(timers.nudge);
+  $('choices').classList.remove('nudge');
 
   if (value === q.answer) {
     round.locked = true;
@@ -521,7 +633,7 @@ function handleAnswer(value, btn) {
       else b.classList.add('dim');
     });
 
-    state = applyResult(state, firstTry);
+    state = applyResult(state, firstTry, q.type);
     if (firstTry) {
       round.stars += 1;
       round.combo += 1;
@@ -529,6 +641,8 @@ function handleAnswer(value, btn) {
       state.bestCombo = Math.max(state.bestCombo, round.combo);
     } else {
       round.combo = 0;
+      // Missed this one: practise the same skill again a few questions later.
+      round.questions = scheduleRetry(round.questions, round.index, round.level, q);
     }
     saveState();
     $('quiz-stars').textContent = String(round.stars);
@@ -541,15 +655,28 @@ function handleAnswer(value, btn) {
     buddyReact('happy');
 
     let msg;
-    if (!firstTry) msg = 'Správne! 🎉';
-    else if (round.combo === 3) msg = '🔥 Séria 3!';
-    else if (round.combo === 5) msg = '🌟 Séria 5!';
-    else if (round.combo >= 7) msg = '🚀 Si raketa!';
-    else msg = pickFrom(PRAISE);
+    let say;
+    if (!firstTry) {
+      msg = 'Správne! 🎉';
+      say = 'Správne!';
+    } else if (round.combo === 3) {
+      msg = '🔥 Séria 3!';
+      say = 'Séria tri! Skvelé!';
+    } else if (round.combo === 5) {
+      msg = '🌟 Séria 5!';
+      say = 'Séria päť! Si hviezda!';
+    } else if (round.combo >= 7) {
+      msg = '🚀 Si raketa!';
+      say = 'Si raketa!';
+    } else {
+      msg = pickFrom(PRAISE);
+      say = msg;
+    }
 
     setBubble($('quiz-bubble'), msg);
     showToast(msg, 950);
-    timers.next = setTimeout(nextQuestion, firstTry ? 1000 : 850);
+    speak(say);
+    timers.next = setTimeout(nextQuestion, firstTry ? 1250 : 950);
   } else {
     round.wrong += 1;
     round.combo = 0;
@@ -562,8 +689,10 @@ function handleAnswer(value, btn) {
     showToast(msg, 750);
     if (round.wrong >= 2) {
       const good = [...$('choices').children].find((b) => Number(b.dataset.value) === q.answer);
-      if (good) good.classList.add('hint');
-      speak('Toto je správna odpoveď.', { force: true });
+      if (good) good.classList.add('hinted');
+      startCountAlong(q);
+    } else {
+      speak(msg);
     }
   }
 }
@@ -579,6 +708,8 @@ function nextQuestion() {
 }
 
 function endRound() {
+  clearTeach();
+  clearTimeout(timers.nudge);
   const earned = round.stars;
   const info = levelInfo(state.stars);
   const leveled = info.level > round.levelBefore;
@@ -590,6 +721,7 @@ function endRound() {
 
   const title = earned >= 9 ? 'Si fantastická!' : earned >= 6 ? 'Skvelá práca!' : earned >= 3 ? 'Dobrá práca!' : 'Nevadí, ideš ďalej!';
   $('summary-title').textContent = leveled ? 'Nová úroveň! 🎉' : title;
+  $('again-btn').innerHTML = leveled ? 'Ďalej <span aria-hidden="true">▶</span>' : 'Hrať znova <span aria-hidden="true">▶</span>';
 
   const reward = $('summary-reward');
   const buddyEl = $('summary-buddy');
@@ -603,9 +735,11 @@ function endRound() {
     sound.levelUp();
     confettiBurst(null, 90, 1.35);
     setTimeout(() => confettiBurst(null, 40, 1.1), 450);
+    setTimeout(() => speak(`Nová samolepka! ${sticker.name}!`), 600);
   } else {
     reward.hidden = true;
     buddyEl.hidden = false;
+    setTimeout(() => speak(title), 300);
   }
 
   $('summary-progress').style.width = `${info.pct}%`;
@@ -683,6 +817,15 @@ function showParentStats() {
   ];
   $('stats-grid').innerHTML = rows.map(([k, v]) =>
     `<div class="stat"><span class="stat-k">${k}</span><span class="stat-v">${v}</span></div>`).join('');
+
+  const byType = state.byType || {};
+  const typeRows = TYPES.filter((t) => byType[t] && byType[t].answered > 0).map((t) => {
+    const s = byType[t];
+    const pct = Math.round((s.correct / s.answered) * 100);
+    return `<div class="type-row"><div class="type-head"><span>${TYPE_LABELS[t]}</span><span>${s.correct}/${s.answered} · ${pct} %</span></div><div class="type-bar"><i style="width:${pct}%"></i></div></div>`;
+  }).join('');
+  $('type-grid').innerHTML = typeRows || '<p class="hint">Zatiaľ žiadne príklady.</p>';
+
   $('parent-gate').hidden = true;
   $('parent-stats').hidden = false;
   disarmReset();
@@ -715,7 +858,9 @@ function bindEvents() {
       submitParent();
     }
   });
-  $('quiz-home').addEventListener('click', () => { sound.tap(); goHome(); });
+  $('quiz-home').addEventListener('click', () => { sound.tap(); if (round) openQuitModal(); else goHome(); });
+  $('quit-continue').addEventListener('click', () => { sound.tap(); closeQuitModal(true); });
+  $('quit-leave').addEventListener('click', () => { sound.tap(); closeQuitModal(false); goHome(); });
   $('again-btn').addEventListener('click', () => { sound.unlock(); sound.tap(); startRound(); });
   $('summary-home').addEventListener('click', () => { sound.tap(); goHome(); });
   $('q-speak').addEventListener('click', () => {
@@ -756,7 +901,29 @@ function bindEvents() {
     sound.tap();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopSpeaking();
+    if (document.hidden) {
+      stopSpeaking();
+      return;
+    }
+    if (current === 'quiz' || current === 'summary') acquireWakeLock();
+  });
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstall = e;
+    $('install-btn').hidden = false;
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstall = null;
+    $('install-btn').hidden = true;
+  });
+  $('install-btn').addEventListener('click', async () => {
+    if (!deferredInstall) return;
+    try {
+      deferredInstall.prompt();
+      await deferredInstall.userChoice;
+    } catch { /* ignore */ }
+    deferredInstall = null;
+    $('install-btn').hidden = true;
   });
   window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
   window.addEventListener('pagehide', stopSpeaking);
