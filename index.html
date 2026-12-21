@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="sk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#ffd76b">
+  <meta name="description" content="Počítajko – hravá matematika pre deti: počítanie, sčítanie a odčítanie do 10 a 20, hviezdy, odznaky a zbierka zvieratiek.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Počítajko">
+  <title>Počítajko – hravá matematika</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="bg" aria-hidden="true">
+    <i class="blob b1"></i>
+    <i class="blob b2"></i>
+    <i class="blob b3"></i>
+  </div>
+
+  <main id="app">
+    <!-- 1 · Výber kamaráta -->
+    <section id="screen-buddy" class="screen" aria-labelledby="buddy-title" aria-hidden="true">
+      <div class="topbar">
+        <button type="button" class="icon-btn" id="buddy-back" aria-label="Späť" hidden>←</button>
+        <span></span>
+      </div>
+      <div class="center-col">
+        <h1 id="buddy-title" class="title">Vyber si kamaráta</h1>
+        <p class="subtitle">S kým budeš počítať?</p>
+        <div id="buddy-options" class="buddy-options"></div>
+      </div>
+    </section>
+
+    <!-- 2 · Domov -->
+    <section id="screen-home" class="screen" aria-label="Domov" aria-hidden="true">
+      <div class="topbar">
+        <div class="pill streak" id="home-streak">🔥 1 deň</div>
+        <div class="topbar-right">
+          <div class="pill stars-pill" id="home-stars-pill">⭐ <span id="home-stars">0</span></div>
+          <button type="button" class="icon-btn" id="sound-toggle" aria-label="Vypnúť zvuk">🔊</button>
+          <button type="button" class="icon-btn small" id="parent-open" aria-label="Pre rodičov">⚙️</button>
+        </div>
+      </div>
+      <div class="home-main">
+        <div class="buddy-wrap">
+          <button type="button" class="buddy-big" id="home-buddy" aria-label="Zmeniť kamaráta">🦄</button>
+          <div class="bubble" id="home-bubble">Ahoj! Poďme počítať!</div>
+        </div>
+        <h1 class="brand">Počítajko</h1>
+        <div class="level-line" id="home-level">Úroveň 1 · Prvé kroky</div>
+        <button type="button" class="btn btn-play" id="play-btn">Hrať <span aria-hidden="true">▶</span></button>
+        <button type="button" class="btn btn-soft" id="collection-btn">🧸 Moja zbierka <span class="count" id="collection-count">1/12</span></button>
+        <div class="progress-wrap">
+          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="home-progress-bar">
+            <i id="home-progress"></i>
+          </div>
+          <div class="progress-label" id="home-progress-label">Do ďalšej úrovne 10 ⭐</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 · Príklad -->
+    <section id="screen-quiz" class="screen" aria-label="Príklad" aria-hidden="true">
+      <div class="topbar">
+        <button type="button" class="icon-btn" id="quiz-home" aria-label="Domov">🏠</button>
+        <div class="pips" id="pips" aria-label="Otázka 1 z 10"></div>
+        <div class="pill stars-pill" id="quiz-stars-pill">⭐ <span id="quiz-stars">0</span></div>
+      </div>
+      <div class="quiz-main">
+        <div class="qcard">
+          <div class="qhead">
+            <div class="buddy-mini" id="quiz-buddy" aria-hidden="true">🦄</div>
+            <div class="bubble small" id="quiz-bubble">Poďme na to!</div>
+            <button type="button" class="icon-btn ghost" id="q-speak" aria-label="Prečítať nahlas">🔊</button>
+          </div>
+          <div class="qbody">
+            <div class="prompt" id="q-prompt"></div>
+            <div class="equation" id="q-equation"></div>
+            <div class="visual" id="q-visual"></div>
+          </div>
+        </div>
+        <div class="choices" id="choices"></div>
+      </div>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- 4 · Koniec kola -->
+    <section id="screen-summary" class="screen" aria-label="Koniec kola" aria-hidden="true">
+      <div class="center-col summary">
+        <div class="summary-stars" aria-hidden="true"><span class="s-emoji">⭐</span><span id="summary-earned">+8</span></div>
+        <div class="summary-buddy" id="summary-buddy" hidden>🦄</div>
+        <h1 class="title" id="summary-title">Skvelá práca!</h1>
+        <p class="subtitle" id="summary-sub"></p>
+        <div class="reward" id="summary-reward" hidden>
+          <div class="reward-title" id="reward-title">Nový kamarát v zbierke!</div>
+          <div class="reward-emoji" id="reward-emoji">🐰</div>
+          <div class="reward-name" id="reward-name">Zajačik</div>
+          <div class="reward-level" id="reward-level"></div>
+        </div>
+        <div class="progress-wrap">
+          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="summary-progress-bar">
+            <i id="summary-progress"></i>
+          </div>
+          <div class="progress-label" id="summary-progress-label"></div>
+        </div>
+        <div class="summary-actions">
+          <button type="button" class="btn btn-play" id="again-btn">Hrať znova <span aria-hidden="true">▶</span></button>
+          <button type="button" class="btn btn-soft" id="summary-home">🏠 Domov</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 · Zbierka -->
+    <section id="screen-collection" class="screen" aria-label="Moja zbierka" aria-hidden="true">
+      <div class="topbar">
+        <button type="button" class="icon-btn" id="collection-back" aria-label="Späť">←</button>
+        <h1 class="topbar-title">Moja zbierka</h1>
+        <div class="pill" id="collection-pill">0/12</div>
+      </div>
+      <div class="collection-grid" id="collection-grid"></div>
+    </section>
+
+    <!-- 6 · Pre rodičov -->
+    <section id="screen-parent" class="screen" aria-label="Pre rodičov" aria-hidden="true">
+      <div class="topbar">
+        <button type="button" class="icon-btn" id="parent-back" aria-label="Späť">←</button>
+        <h1 class="topbar-title">Pre rodičov</h1>
+        <span></span>
+      </div>
+      <div class="center-col parent-wrap">
+        <div id="parent-gate" class="parent-card">
+          <p class="parent-q">Rodičovská zóna. Koľko je <strong>7 × 8</strong>?</p>
+          <div class="parent-form">
+            <input id="parent-answer" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" aria-label="Výsledok 7 krát 8" placeholder="?">
+            <button type="button" class="btn btn-soft" id="parent-submit">Otvoriť</button>
+          </div>
+          <p class="parent-err" id="parent-err" hidden>To nie je správne. Skús znova.</p>
+        </div>
+        <div id="parent-stats" class="parent-card" hidden>
+          <div class="stats-grid" id="stats-grid"></div>
+          <div class="parent-actions">
+            <button type="button" class="btn btn-danger" id="reset-btn">Vynulovať postup</button>
+          </div>
+          <p class="hint">Postup sa ukladá len v tomto prehliadači (localStorage).</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <canvas id="confetti" aria-hidden="true"></canvas>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
